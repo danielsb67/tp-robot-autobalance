@@ -3,12 +3,12 @@
 
 #include <Arduino.h>
 
-#define EN1 // PIN LEFT MOTOR
-#define IN1 // PIN LEFT MOTOR
-#define IN2 // PIN LEFT MOTOR
-#define EN2 // PIN RIGHT MOTOR
-#define IN3 // PIN RIGHT MOTOR
-#define IN4 // PIN RIGHT MOTOR
+#define EN1 D8
+#define IN1 D5
+#define IN2 D37
+#define EN2 D7
+#define IN3 D33
+#define IN4 D39
 
 void driveMotors(int16_t V_motor_left, int16_t V_motor_right);
 

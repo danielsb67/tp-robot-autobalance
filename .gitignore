@@ -1,0 +1,10 @@
+# Documents du prof et brouillons personnels
+*.pdf
+*.jpg
+# Fichiers temporaires Matlab / Simulink
+slprj/
+*.slxc
+*.asv
+*.autosave
+# Figures r?g?n?rables (retire ce commentaire pour les ignorer)
+# figures_partie2/

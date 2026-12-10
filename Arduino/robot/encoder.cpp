@@ -8,10 +8,10 @@ volatile float theta_wheel      = 0.0f;
 
 void encoderInit()
 {
-  pinMode(EncAL, INPUT_PULLUP); // Encoder 1 - Channel A 
-  pinMode(EncAR, INPUT_PULLUP); // Encoder 1 - Channel B 
-  pinMode(EncBL, INPUT_PULLUP); // Encoder 2 - Channel A 
-  pinMode(EncBR, INPUT_PULLUP); // Encoder 2 - Channel B  
+  pinMode(EncAL, INPUT_PULLUP); // Left  - Channel A
+  pinMode(EncAR, INPUT_PULLUP); // Right - Channel A
+  pinMode(EncBL, INPUT_PULLUP); // Left  - Channel B
+  pinMode(EncBR, INPUT_PULLUP); // Right - Channel B
   // Attach interrupts for the encoder input pins
   attachInterrupt(digitalPinToInterrupt(EncAL), encoderLeft, CHANGE);
   attachInterrupt(digitalPinToInterrupt(EncAR), encoderRight, CHANGE);

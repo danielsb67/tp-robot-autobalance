@@ -8,3 +8,5 @@ slprj/
 *.autosave
 # Figures r?g?n?rables (retire ce commentaire pour les ignorer)
 # figures_partie2/
+# Config locale VS Code (port COM, sketch actif)
+.vscode/

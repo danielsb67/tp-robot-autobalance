@@ -3,10 +3,10 @@
 
 #include <Arduino.h>
 
-#define EncAL // Yellow Wire (LEFT MOTOR)
-#define EncBL // Blue/Green Wire (LEFT MOTOR)
-#define EncAR // Yellow Wire (RIGHT MOTOR)
-#define EncBR // Blue/Green Wire (RIGHT MOTOR)
+#define EncAL 3   // LEFT  A - INT1/D3 (serigraphie carte)
+#define EncBL 23  // LEFT  B
+#define EncAR 2   // RIGHT A - INT0/D2 (serigraphie carte)
+#define EncBR 25  // RIGHT B - D25 (serigraphie carte)
 
 const float ToRPM = 114.28f;      // N_ticks = 7x30 = 210 ticks/revolution Interrupt on change -> 60x2/210x5ms = 114.28 if sampling time = 5ms
 const float theta_Step = 0.030; // Angular step per tick = 2 x Pi / Ticks_Per_Revolution  with Ticks_Per_Revolution = 7x30 = 210

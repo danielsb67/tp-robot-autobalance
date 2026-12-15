@@ -14,3 +14,4 @@
 | 10 | Kalman sur le lacet (yaw) + consigne de direction | Piloter le robot | Après partie 4 |
 | 11 | Corriger les constantes encodeur (700 impulsions/tour) | ToRPM / theta_Step faux | Petit fix |
 | 12 | Script Python de capture série → CSV → courbes | Figures propres pour le rapport | Idée |
+| 13 | Rejet des mesures accéléro quand la norme de l'accélération est loin de 1 g (ou R adaptatif dans Kalman) | Les pics de psi_acc dus aux accélérations du robot ne sont pas du bruit gaussien ; plus efficace qu'un filtre médian, sans retard | Idée |

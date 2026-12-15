@@ -21,6 +21,9 @@
 PID pid(15.0f, 0.0f, 0.0f, -255.0f, 255.0f);
 uint8_t dzG = DEADBAND, dzD = DEADBAND;  // zone morte par moteur (x = gauche EN1, y = droit EN2)
 float gainDroite = 1.0f;     // compensation : moteur droit plus lent que le gauche (mesure 3.1)
+float Ka = 0.0f;             // 'm' : vitesse d autocorrection de la consigne (0 = coupee)
+float uMoy = 0.0f;           // moyenne lente de la commande (tau = 1 s)
+float consigneRef = 0.3f;    // consigne tapee avec 'c' : l autocorrection reste a +-5 deg autour
 float consigne = 0.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +0,3 deg le 15/12)
 
 // ---------------- Etat ----------------
@@ -34,7 +37,7 @@ bool modeBrut = false;       // 'v' : affiche les 6 axes (choix des axes selon l
 
 void aide() {
     Serial.println(F("Commandes : g = marche/arret moteurs | p15 = kp | d0.5 = kd | i1 = ki"));
-    Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | r1.1 = gain moteur droit | x34 / y34 = zone morte gauche / droite | v = axes bruts | l = affichage lent/rapide | ? = etat"));
+    Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | r1.1 = gain moteur droit | x34 / y34 = zone morte gauche / droite | m0.01 = autocorrection consigne (m0 = off) | v = axes bruts | l = affichage lent/rapide | ? = etat"));
 }
 
 void etat() {
@@ -42,6 +45,7 @@ void etat() {
     Serial.print(F(" ki=")); Serial.print(pid.getKi());
     Serial.print(F(" kd=")); Serial.print(pid.getKd());
     Serial.print(F(" consigne=")); Serial.print(consigne);
+    Serial.print(F(" Ka=")); Serial.print(Ka, 3);
     Serial.print(F(" alpha_cf=")); Serial.print(alphaCF, 3);
     Serial.print(F(" gainDroite=")); Serial.print(gainDroite, 2);
     Serial.print(F(" dzG=")); Serial.print(dzG); Serial.print(F(" dzD=")); Serial.print(dzD);
@@ -80,14 +84,15 @@ void loop()
             if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
             else { moteursOn = !moteursOn; pid.reset(); }
         }
-        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y') {
+        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y' || c == 'm') {
             String txt = Serial.readStringUntil('\n'); txt.trim();
             if (txt.length() == 0) { Serial.println(F("Valeur manquante (ex : d0.5)")); etat(); return; }
             float v = txt.toFloat();
             if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
             else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
             else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
-            else if (c == 'c') consigne = v;
+            else if (c == 'c') { consigne = v; consigneRef = v; }
+            else if (c == 'm') Ka = constrain(v, -0.2f, 0.2f);  // negatif = sens inverse si la consigne diverge
             else if (c == 'r') gainDroite = constrain(v, 0.5f, 2.0f);
             else if (c == 'x') dzG = constrain(v, 0, 80);
             else if (c == 'y') dzD = constrain(v, 0, 80);
@@ -111,12 +116,19 @@ void loop()
         float u = 0.0f;
         if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
             u = pid.compute(consigne, angle, psi_rate);   // action D = vitesse gyro
+            // Autocorrection de la consigne (boucle externe lente) :
+            // si le robot roule en moyenne vers l avant (SENS_MOTEUR*u > 0), la consigne est trop
+            // en avant du vrai point d equilibre (batterie deplacee...) -> on la recule, et inversement.
+            uMoy += (SENS_MOTEUR * u - uMoy) * (Ts / 1.0f);
+            if (Ka != 0.0f)
+                consigne = constrain(consigne - Ka * uMoy * Ts, consigneRef - 5.0f, consigneRef + 5.0f);
             int16_t cmdG = (int16_t)(SENS_MOTEUR * deadZone(u, dzG, 1.0f));
             int16_t cmdD = (int16_t)(SENS_MOTEUR * deadZone(u, dzD, 1.0f) * gainDroite);
             driveMotors(cmdG, cmdD);
         } else {
             if (moteursOn) { moteursOn = false; Serial.println(F("Chute detectee : moteurs coupes (g pour relancer)")); }
             pid.reset();
+            uMoy = 0.0f;
             driveMotors(0, 0);
         }
 

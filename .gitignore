@@ -10,3 +10,4 @@ slprj/
 # figures_partie2/
 # Config locale VS Code (port COM, sketch actif)
 .vscode/
+build/

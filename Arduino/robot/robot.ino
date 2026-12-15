@@ -1,88 +1,137 @@
 #include "timer.h"
 #include "driveMotors.h"
 #include "encoder.h"
+#include "imu.h"
+#include "pid.h"
 
-// TIMER1 (Ts = 10 ms) -> commande des moteurs (sujet 3.1) ; TIMER5 -> reserve (IMU, plus tard)
+// ---------------- Parametres ----------------
+// 3.2.1 : offsets donnes par calibration.ino (ordre : ax ay az gx gy gz) (module joy-it, calibration du 15/12, lectures : -1 4 16392 1 0 0)
+#define OFF_AX 2100   // 373 + ~1 g : calibration faite module debout (X vertical) ; 2421 donnait ax = 1,17 g -> ajuste a 2100
+#define OFF_AY -1668
+#define OFF_AZ 1693   // 3741 - 2048 : retrait du +1 g force par calibration.ino (1 g = 2048 unites d offset)
+#define OFF_GX 38
+#define OFF_GY -68
+#define OFF_GZ 58
+
+#define DEADBAND     34      // zone morte mesuree en 3.1.5 (PWM min de demarrage)
+#define ANGLE_CHUTE  40.0f   // au-dela : robot tombe -> moteurs coupes
+#define SENS_MOTEUR  (-1)    // inverser (1 / -1) si les roues accelerent la chute au lieu de la rattraper
+
+// 3.3 : gains de depart (kp seul, puis kd, puis ki)
+PID pid(15.0f, 0.0f, 0.0f, -255.0f, 255.0f);
+float consigne = 0.0f;       // angle d'equilibre [deg] (corrige le decalage centre de gravite / IMU)
+
+// ---------------- Etat ----------------
 volatile bool isrSampleTime_imu = false;
 volatile bool isrSampleTime_mot = false;
+bool imuOk = false;
+bool moteursOn = false;      // demarrage moteurs coupes (securite)
+uint8_t nbAff = 0;
+uint8_t periodeAff = 50;     // affichage toutes les 50 x 10 ms = 2 lignes/s ('l' : 5 x 10 ms = 20 lignes/s)
+bool modeBrut = false;       // 'v' : affiche les 6 axes (choix des axes selon le montage de l'IMU)
 
-// --- Variables du banc d'essai 3.1.4 / 3.1.5 ---
-int16_t pwmTest = 0;            // commande PWM appliquee aux 2 moteurs [-255..255]
-bool modeDeadZone = false;      // true : on teste deadZone(2.0, pwmTest, 1.0)
-unsigned long t_prev = 0, sumDt = 0;
-uint8_t nbEch = 0;
+void aide() {
+    Serial.println(F("Commandes : g = marche/arret moteurs | p15 = kp | d0.5 = kd | i1 = ki"));
+    Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | v = axes bruts | l = affichage lent/rapide | ? = etat"));
+}
+
+void etat() {
+    Serial.print(F("kp=")); Serial.print(pid.getKp());
+    Serial.print(F(" ki=")); Serial.print(pid.getKi());
+    Serial.print(F(" kd=")); Serial.print(pid.getKd());
+    Serial.print(F(" consigne=")); Serial.print(consigne);
+    Serial.print(F(" alpha_cf=")); Serial.print(alphaCF, 3);
+    Serial.println(moteursOn ? F(" | MOTEURS ON") : F(" | moteurs off"));
+}
 
 void setup()
 {
     Serial.begin(115200);
 
-    // Broches du driver L293D en sortie (sinon analogWrite/digitalWrite sans effet fiable)
     pinMode(EN1, OUTPUT); pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
     pinMode(EN2, OUTPUT); pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
     driveMotors(0, 0);
+    encoderInit();
 
-    encoderInit();          // broches codeurs + interruptions sur fronts (INT0/D2, INT1/D3)
-    timer1Start();          // Ts = 10 ms
+    // 3.2 : IMU + biais gyro (robot immobile pendant ~1 s)
+    imuOk = initMPU6050(OFF_AX, OFF_AY, OFF_AZ, OFF_GX, OFF_GY, OFF_GZ);
+    if (imuOk) {
+        Serial.println(F("Ne bouge pas le robot : mesure du biais gyro..."));
+        calibGyroBias(500);
+    }
+
+    aide();
+    etat();
+    timer1Start();          // Ts = 10 ms : lecture IMU + PID + moteurs
     sei();
-
-    t_prev = micros();
-    Serial.println(F("Commandes : '+' / '-' = PWM +/-1, 'p' / 'm' = +/-10, '0' = stop, 'd' = test deadZone(2.0)"));
 }
 
 void loop()
 {
-    // --- Pilotage manuel depuis le moniteur serie ---
+    // --- Reglage en direct depuis le moniteur serie ---
     if (Serial.available()) {
         char c = Serial.read();
-        if (c == '+')      pwmTest = min(pwmTest + 1, 255);
-        else if (c == '-') pwmTest = max(pwmTest - 1, -255);
-        else if (c == 'p') pwmTest = min(pwmTest + 10, 255);
-        else if (c == 'm') pwmTest = max(pwmTest - 10, -255);
-        else if (c == '0') { pwmTest = 0; modeDeadZone = false; }
-        else if (c == 'd') modeDeadZone = !modeDeadZone;
-        else return;
-        Serial.print(F("PWM = ")); Serial.print(pwmTest);
-        Serial.println(modeDeadZone ? F("  [deadZone ON, cmd 2.0]") : F(""));
-    }
-
-    if (isrSampleTime_imu == true) {
-        isrSampleTime_imu = false;
-        // IMU : partie 3.2
+        if (c == 'g') {
+            if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
+            else { moteursOn = !moteursOn; pid.reset(); }
+        }
+        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a') {
+            float v = Serial.parseFloat();
+            if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
+            else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
+            else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
+            else if (c == 'c') consigne = v;
+            else               alphaCF = constrain(v, 0.0f, 1.0f);
+            pid.reset();
+        }
+        else if (c == 'v') modeBrut = !modeBrut;
+        else if (c == 'l') periodeAff = (periodeAff == 50) ? 5 : 50;
+        else if (c != '?') return;
+        etat();
     }
 
     if (isrSampleTime_mot == true) {
         isrSampleTime_mot = false;
+        if (!imuOk) return;
 
-        // 3.1.4 : la commande PWM est mise a jour a chaque Ts
-        int16_t cmd = pwmTest;
-        if (modeDeadZone) {
-            int8_t deadband = (int8_t)constrain(abs(pwmTest), 0, 127);
-            cmd = (int16_t)deadZone(2.0f, deadband, 1.0f);   // commande 2.0, seuil 1.0
+        // 3.2 : angle par filtre complementaire
+        float angle = getAngle();
+
+        // 3.3 : PID appele avant la commande des moteurs
+        float u = 0.0f;
+        if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
+            u = pid.compute(consigne, angle);
+            int16_t cmd = (int16_t)(SENS_MOTEUR * deadZone(u, DEADBAND, 1.0f));
+            driveMotors(cmd, cmd);
+        } else {
+            if (moteursOn) { moteursOn = false; Serial.println(F("Chute detectee : moteurs coupes (g pour relancer)")); }
+            pid.reset();
+            driveMotors(0, 0);
         }
-        driveMotors(cmd, cmd);
 
-        // Validation : periode moyenne mesuree + ticks codeurs, affichage 1 fois par seconde
-        unsigned long t = micros();
-        sumDt += t - t_prev;
-        t_prev = t;
-        if (++nbEch >= 100) {
-            noInterrupts();                       // lecture atomique des compteurs 32 bits
-            int32_t tl = encoderLeft_ticks, tr = encoderRight_ticks;
-            interrupts();
-            Serial.print(F("Tmot moyen = ")); Serial.print(sumDt / 100);
-            Serial.print(F(" us | ticks L = ")); Serial.print(tl);
-            Serial.print(F(" R = ")); Serial.println(tr);
-            nbEch = 0; sumDt = 0;
+        // Affichage 2 Hz (lecture) ou 20 Hz (Serial Plotter) : acc / gyro seul / filtre / commande
+        if (++nbAff >= periodeAff) {
+            nbAff = 0;
+            if (modeBrut) {
+                Serial.print(F("ax:")); Serial.print(ax, 2); Serial.print(F(",ay:")); Serial.print(ay, 2);
+                Serial.print(F(",az:")); Serial.print(az, 2); Serial.print(F(",gx:")); Serial.print(gx, 1);
+                Serial.print(F(",gy:")); Serial.print(gy, 1); Serial.print(F(",gz:")); Serial.println(gz, 1);
+                return;
+            }
+            Serial.print(F("acc:"));   Serial.print(psi_acc, 2);
+            Serial.print(F(",gyro:")); Serial.print(psi_gyro, 2);
+            Serial.print(F(",psi:"));  Serial.print(angle, 2);
+            Serial.print(F(",u:"));    Serial.println(u / 10.0f, 1);   // u/10 pour l'echelle
         }
     }
 }
 
 ISR(TIMER1_OVF_vect) {
     TCNT1 = TCNT1_offset;       // rechargement en premier
-    isrSampleTime_mot = true;   // TIMER1 = commande moteurs (coherent avec le sujet 3.1)
+    isrSampleTime_mot = true;   // TIMER1 : IMU + PID + moteurs a Ts = 10 ms
 }
 
 ISR(TIMER5_OVF_vect) {
     TCNT5 = TCNT5_offset;
-    isrSampleTime_imu = true;
+    isrSampleTime_imu = true;   // non utilise (TIMER5 arrete)
 }

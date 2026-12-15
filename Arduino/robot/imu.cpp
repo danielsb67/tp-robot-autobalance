@@ -7,13 +7,23 @@ volatile int16_t ax_raw =0, ay_raw =0, az_raw=0;
 volatile int16_t gx_raw =0, gy_raw =0, gz_raw=0;
 float ax, ay, az, gx, gy, gz;   // scales values after reading
 volatile float prev_psi = 0, psi = 0;
+float psi_acc = 0, psi_gyro = 0;
+float alphaCF = alpha_cf;
+static float gyroBias = 0;          // biais du gyro sur l'axe de tangage [deg/s]
+static bool psiInit = false;        // 1er appel : psi initialise sur l'accelero
 
 MPU6050 imu;
 
-void initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyroOffset, int YGyroOffset, int ZGyroOffset){
+bool initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyroOffset, int YGyroOffset, int ZGyroOffset){
   Wire.begin();
   Wire.setClock(400000);
+  Wire.setWireTimeout(3000, true);  // evite de bloquer le programme si le bus I2C est coince
   Serial.println("Initialisation du MPU6050...");
+  Wire.beginTransmission(0x68);     // le capteur repond-il a son adresse ?
+  if (Wire.endTransmission() != 0) {
+    Serial.println("ERREUR : aucun capteur a l'adresse 0x68");
+    return false;
+  }
   // Initialize device with : 
   // -> Full scale range of the accelerometer according to = +/- 2.0g / 16384.0
   // -> Full scale range of the gyrometer according to = +/- 250 °/sec / 16384.0
@@ -24,7 +34,9 @@ void initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyro
   imu.setXGyroOffset(XGyroOffset);
   imu.setYGyroOffset(YGyroOffset);
   imu.setZGyroOffset(ZGyroOffset);
-  Serial.println("MPU6050 initialisé avec succès !");
+  Serial.print("MPU initialise, WHO_AM_I = 0x");
+  Serial.println(imu.getDeviceID() << 1, HEX);   // 0x68 = MPU6050, 0x70 = MPU6500, 0x71 = MPU9250
+  return true;
 }
 
 void readMPU6050(){
@@ -49,7 +61,8 @@ void scaleMPU6050()
 }  
 
 void lpf(float* ax_addr, float* ay_addr, float* az_addr){
-  float ax_lpf, ay_lpf, az_lpf;
+  // static : la valeur filtree doit etre memorisee d'un appel a l'autre
+  static float ax_lpf = 0.0f, ay_lpf = 0.0f, az_lpf = 1.0f;
   ax_lpf=(1-alpha_lpf)*(*ax_addr) + (alpha_lpf*(ax_lpf));
   ay_lpf=(1-alpha_lpf)*(*ay_addr) + (alpha_lpf*(ay_lpf));
   az_lpf=(1-alpha_lpf)*(*az_addr) + (alpha_lpf*(az_lpf));
@@ -67,4 +80,33 @@ void hpf(float* gx, float* gy)
   gy_prev = *gy;
   (*gx)=gx_hpf;
   (*gy)=gy_hpf;
+}
+
+void calibGyroBias(uint16_t n)
+{
+  float somme = 0;
+  for (uint16_t k = 0; k < n; k++) {
+    readMPU6050();
+    scaleMPU6050();
+    somme += GYRO_SIGNE * GYRO_AXE;
+    delay(2);
+  }
+  gyroBias = somme / n;
+  Serial.print("Biais gyro = "); Serial.print(gyroBias, 3); Serial.println(" deg/s");
+}
+
+// Filtre complementaire : psi = alphaCF*(psi + w*Ts) + (1 - alphaCF)*psi_acc
+// - le gyro (integre) est fiable a court terme mais derive (biais)
+// - l'accelero est juste en moyenne mais bruite (vibrations, acceleration du robot)
+float getAngle()
+{
+  readMPU6050();
+  scaleMPU6050();
+  float w = GYRO_SIGNE * GYRO_AXE - gyroBias;           // vitesse de tangage [deg/s]
+  psi_acc = atan2(ACC_AXE, ACC_VERT) * rad_to_deg;            // angle par la gravite [deg]
+  if (!psiInit) { psi = psi_acc; psi_gyro = psi_acc; psiInit = true; }
+  psi_gyro += w * Ts;                                   // gyro seul (pour comparaison)
+  prev_psi = psi;
+  psi = alphaCF * (psi + w * Ts) + (1.0f - alphaCF) * psi_acc;
+  return psi;
 }

@@ -3,6 +3,7 @@
 #include "encoder.h"
 #include "imu.h"
 #include "pid.h"
+#include "kalman.h"
 
 // ---------------- Parametres ----------------
 // 3.2.1 : offsets donnes par calibration.ino (ordre : ax ay az gx gy gz) (module joy-it, calibration du 15/12, lectures : -1 4 16392 1 0 0)
@@ -23,6 +24,14 @@ uint8_t dzG = DEADBAND, dzD = DEADBAND;  // zone morte par moteur (x = gauche EN
 float gainDroite = 1.0f;     // compensation : moteur droit plus lent que le gauche (mesure 3.1)
 float consigne = 0.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +0,3 deg le 15/12)
 
+// 4.2 : filtre de Kalman (tourne en parallele du complementaire, 'k' choisit celui qui pilote le PID)
+// Valeurs de depart a remplacer par celles de 4.1 : R = var(psi_acc), Q_angle = var(gyro)*Ts (voir kalman_analyse.m)
+#define KF_Q_ANGLE   0.001f  // [deg^2/s]
+#define KF_Q_BIAS    0.003f  // [(deg/s)^2/s]
+#define KF_R_MEASURE 0.03f   // [deg^2]
+Kalman kf(KF_Q_ANGLE, KF_Q_BIAS, KF_R_MEASURE);
+bool useKalman = false;      // false = complementaire (parties 2-3), true = Kalman
+
 // ---------------- Etat ----------------
 volatile bool isrSampleTime_imu = false;
 volatile bool isrSampleTime_mot = false;
@@ -31,10 +40,12 @@ bool moteursOn = false;      // demarrage moteurs coupes (securite)
 uint8_t nbAff = 0;
 uint8_t periodeAff = 50;     // affichage toutes les 50 x 10 ms = 2 lignes/s ('l' : 5 x 10 ms = 20 lignes/s)
 bool modeBrut = false;       // 'v' : affiche les 6 axes (choix des axes selon le montage de l'IMU)
+bool modeFiltres = false;    // 'f' : affiche acc / complementaire / Kalman / K0 / 1-alpha (partie 4)
 
 void aide() {
     Serial.println(F("Commandes : g = marche/arret moteurs | p15 = kp | d0.5 = kd | i1 = ki"));
     Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | r1.1 = gain moteur droit | x34 / y34 = zone morte gauche / droite | v = axes bruts | l = affichage lent/rapide | ? = etat"));
+    Serial.println(F("Kalman    : k = filtre complementaire/Kalman | q0.001 = Q_angle | b0.003 = Q_bias | m0.03 = R_measure | f = affichage comparaison filtres"));
 }
 
 void etat() {
@@ -46,6 +57,14 @@ void etat() {
     Serial.print(F(" gainDroite=")); Serial.print(gainDroite, 2);
     Serial.print(F(" dzG=")); Serial.print(dzG); Serial.print(F(" dzD=")); Serial.print(dzD);
     Serial.println(moteursOn ? F(" | MOTEURS ON") : F(" | moteurs off"));
+    Serial.print(useKalman ? F("Filtre = KALMAN") : F("Filtre = complementaire"));
+    Serial.print(F(" Q_angle=")); Serial.print(kf.getQangle(), 6);
+    Serial.print(F(" Q_bias="));  Serial.print(kf.getQbias(), 6);
+    Serial.print(F(" R=")); Serial.print(kf.getRmeasure(), 6);
+    Serial.print(F(" K0=")); Serial.print(kf.getK0(), 4);
+    Serial.print(F(" (1-alpha_cf=")); Serial.print(1.0f - alphaCF, 4);
+    Serial.print(F(") K1=")); Serial.print(kf.getK1(), 4);
+    Serial.print(F(" biais_kf=")); Serial.print(kf.getBias(), 3); Serial.println(F(" deg/s"));
 }
 
 void setup()
@@ -63,6 +82,10 @@ void setup()
     if (imuOk) {
         Serial.println(F("Ne bouge pas le robot : mesure du biais gyro..."));
         calibGyroBias(500);
+        // 4.2 : Kalman initialise sur l'angle accelero (sinon transitoire depuis 0 avec P = 0)
+        readMPU6050();
+        scaleMPU6050();
+        kf.setAngle(atan2(ACC_AXE, ACC_VERT) * rad_to_deg);
     }
 
     aide();
@@ -80,10 +103,19 @@ void loop()
             if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
             else { moteursOn = !moteursOn; pid.reset(); }
         }
-        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y') {
+        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y'
+                 || c == 'q' || c == 'b' || c == 'm') {
             String txt = Serial.readStringUntil('\n'); txt.trim();
             if (txt.length() == 0) { Serial.println(F("Valeur manquante (ex : d0.5)")); etat(); return; }
             float v = txt.toFloat();
+            if (c == 'q' || c == 'b' || c == 'm') {          // 4.2 : reglage Q / R en direct
+                v = max(v, 1e-7f);                           // covariance strictement positive
+                if (c == 'q')      kf.setQangle(v);
+                else if (c == 'b') kf.setQbias(v);
+                else               kf.setRmeasure(v);
+                etat();
+                return;                                      // pas de reset du PID : le filtre seul change
+            }
             if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
             else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
             else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
@@ -94,6 +126,8 @@ void loop()
             else               alphaCF = constrain(v, 0.0f, 1.0f);
             pid.reset();
         }
+        else if (c == 'k') { useKalman = !useKalman; pid.reset(); }   // 4.2 : choix du filtre
+        else if (c == 'f') modeFiltres = !modeFiltres;
         else if (c == 'v') modeBrut = !modeBrut;
         else if (c == 'l') periodeAff = (periodeAff == 50) ? 5 : 50;
         else if (c != '?') return;
@@ -104,13 +138,17 @@ void loop()
         isrSampleTime_mot = false;
         if (!imuOk) return;
 
-        // 3.2 : angle par filtre complementaire
-        float angle = getAngle();
+        // 3.2 : angle par filtre complementaire (met aussi a jour psi_acc et psi_rate)
+        float angle_cf = getAngle();
+        // 4.2 : Kalman calcule a chaque pas (meme si non utilise) -> bascule 'k' sans saut
+        float angle_kf = kf.update(psi_acc, psi_rate, Ts);
+        float angle = useKalman ? angle_kf : angle_cf;
+        float vitesse = useKalman ? kf.getRate() : psi_rate;   // Kalman : vitesse corrigee du biais estime
 
         // 3.3 : PID appele avant la commande des moteurs
         float u = 0.0f;
         if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
-            u = pid.compute(consigne, angle, psi_rate);   // action D = vitesse gyro
+            u = pid.compute(consigne, angle, vitesse);    // action D = vitesse gyro
             int16_t cmdG = (int16_t)(SENS_MOTEUR * deadZone(u, dzG, 1.0f));
             int16_t cmdD = (int16_t)(SENS_MOTEUR * deadZone(u, dzD, 1.0f) * gainDroite);
             driveMotors(cmdG, cmdD);
@@ -127,6 +165,15 @@ void loop()
                 Serial.print(F("ax:")); Serial.print(ax, 2); Serial.print(F(",ay:")); Serial.print(ay, 2);
                 Serial.print(F(",az:")); Serial.print(az, 2); Serial.print(F(",gx:")); Serial.print(gx, 1);
                 Serial.print(F(",gy:")); Serial.print(gy, 1); Serial.print(F(",gz:")); Serial.println(gz, 1);
+                return;
+            }
+            if (modeFiltres) {      // 4.2 : comparaison complementaire / Kalman (Serial Plotter : 'l' pour 20 Hz)
+                Serial.print(F("acc:"));       Serial.print(psi_acc, 2);
+                Serial.print(F(",cf:"));       Serial.print(angle_cf, 2);
+                Serial.print(F(",kf:"));       Serial.print(angle_kf, 2);
+                Serial.print(F(",K0x100:"));   Serial.print(100.0f * kf.getK0(), 3);
+                Serial.print(F(",1-a_x100:")); Serial.print(100.0f * (1.0f - alphaCF), 3);
+                Serial.print(F(",biais_kf:")); Serial.println(kf.getBias(), 3);
                 return;
             }
             Serial.print(F("acc:"));   Serial.print(psi_acc, 2);

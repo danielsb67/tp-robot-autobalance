@@ -24,7 +24,8 @@ extern volatile int16_t ax_raw, ay_raw, az_raw;
 extern volatile int16_t gx_raw, gy_raw, gz_raw;
 extern float ax, ay, az, gx, gy, gz;   // scales values after reading
 extern volatile float prev_psi, psi;
-extern float psi_acc, psi_gyro;        // angles accelero seul / gyro seul (validation 3.2)
+extern float psi_acc, psi_gyro;
+extern float psi_rate;                 // vitesse de tangage [deg/s] (gyro, biais retire) -> action D        // angles accelero seul / gyro seul (validation 3.2)
 extern float alphaCF;                  // coefficient du filtre complementaire (reglable)
 
 bool initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyroOffset, int YGyroOffset, int ZGyroOffset);

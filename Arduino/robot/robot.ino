@@ -19,7 +19,9 @@
 
 // 3.3 : gains de depart (kp seul, puis kd, puis ki)
 PID pid(15.0f, 0.0f, 0.0f, -255.0f, 255.0f);
-float consigne = 0.0f;       // angle d'equilibre [deg] (corrige le decalage centre de gravite / IMU)
+uint8_t dzG = DEADBAND, dzD = DEADBAND;  // zone morte par moteur (x = gauche EN1, y = droit EN2)
+float gainDroite = 1.0f;     // compensation : moteur droit plus lent que le gauche (mesure 3.1)
+float consigne = 0.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +0,3 deg le 15/12)
 
 // ---------------- Etat ----------------
 volatile bool isrSampleTime_imu = false;
@@ -32,7 +34,7 @@ bool modeBrut = false;       // 'v' : affiche les 6 axes (choix des axes selon l
 
 void aide() {
     Serial.println(F("Commandes : g = marche/arret moteurs | p15 = kp | d0.5 = kd | i1 = ki"));
-    Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | v = axes bruts | l = affichage lent/rapide | ? = etat"));
+    Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | r1.1 = gain moteur droit | x34 / y34 = zone morte gauche / droite | v = axes bruts | l = affichage lent/rapide | ? = etat"));
 }
 
 void etat() {
@@ -41,12 +43,15 @@ void etat() {
     Serial.print(F(" kd=")); Serial.print(pid.getKd());
     Serial.print(F(" consigne=")); Serial.print(consigne);
     Serial.print(F(" alpha_cf=")); Serial.print(alphaCF, 3);
+    Serial.print(F(" gainDroite=")); Serial.print(gainDroite, 2);
+    Serial.print(F(" dzG=")); Serial.print(dzG); Serial.print(F(" dzD=")); Serial.print(dzD);
     Serial.println(moteursOn ? F(" | MOTEURS ON") : F(" | moteurs off"));
 }
 
 void setup()
 {
     Serial.begin(115200);
+    Serial.setTimeout(50);  // lecture d une valeur : 50 ms max (au lieu de 1 s qui bloquait la boucle)
 
     pinMode(EN1, OUTPUT); pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
     pinMode(EN2, OUTPUT); pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
@@ -75,12 +80,17 @@ void loop()
             if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
             else { moteursOn = !moteursOn; pid.reset(); }
         }
-        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a') {
-            float v = Serial.parseFloat();
+        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y') {
+            String txt = Serial.readStringUntil('\n'); txt.trim();
+            if (txt.length() == 0) { Serial.println(F("Valeur manquante (ex : d0.5)")); etat(); return; }
+            float v = txt.toFloat();
             if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
             else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
             else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
             else if (c == 'c') consigne = v;
+            else if (c == 'r') gainDroite = constrain(v, 0.5f, 2.0f);
+            else if (c == 'x') dzG = constrain(v, 0, 80);
+            else if (c == 'y') dzD = constrain(v, 0, 80);
             else               alphaCF = constrain(v, 0.0f, 1.0f);
             pid.reset();
         }
@@ -100,9 +110,10 @@ void loop()
         // 3.3 : PID appele avant la commande des moteurs
         float u = 0.0f;
         if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
-            u = pid.compute(consigne, angle);
-            int16_t cmd = (int16_t)(SENS_MOTEUR * deadZone(u, DEADBAND, 1.0f));
-            driveMotors(cmd, cmd);
+            u = pid.compute(consigne, angle, psi_rate);   // action D = vitesse gyro
+            int16_t cmdG = (int16_t)(SENS_MOTEUR * deadZone(u, dzG, 1.0f));
+            int16_t cmdD = (int16_t)(SENS_MOTEUR * deadZone(u, dzD, 1.0f) * gainDroite);
+            driveMotors(cmdG, cmdD);
         } else {
             if (moteursOn) { moteursOn = false; Serial.println(F("Chute detectee : moteurs coupes (g pour relancer)")); }
             pid.reset();

@@ -8,6 +8,7 @@ volatile int16_t gx_raw =0, gy_raw =0, gz_raw=0;
 float ax, ay, az, gx, gy, gz;   // scales values after reading
 volatile float prev_psi = 0, psi = 0;
 float psi_acc = 0, psi_gyro = 0;
+float psi_rate = 0;
 float alphaCF = alpha_cf;
 static float gyroBias = 0;          // biais du gyro sur l'axe de tangage [deg/s]
 static bool psiInit = false;        // 1er appel : psi initialise sur l'accelero
@@ -103,6 +104,7 @@ float getAngle()
   readMPU6050();
   scaleMPU6050();
   float w = GYRO_SIGNE * GYRO_AXE - gyroBias;           // vitesse de tangage [deg/s]
+  psi_rate = w;
   psi_acc = atan2(ACC_AXE, ACC_VERT) * rad_to_deg;            // angle par la gravite [deg]
   if (!psiInit) { psi = psi_acc; psi_gyro = psi_acc; psiInit = true; }
   psi_gyro += w * Ts;                                   // gyro seul (pour comparaison)

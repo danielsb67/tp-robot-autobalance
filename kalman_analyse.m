@@ -89,7 +89,7 @@ R_measure = var_acc;            % variance de la mesure accelero [deg^2]
 Q_angle   = var_gyro * Ts;      % Q = Q_angle*Ts = var_gyro*Ts^2 = variance ajoutee a l'angle par pas
 fprintf('\n--- Q11 Parametres proposes ---\n');
 fprintf('R_measure = %.3e   Q_angle = %.3e   Q_bias = %.3e (choisi)\n', R_measure, Q_angle, Q_bias);
-fprintf('Commandes serie pour robot.ino : m%.7f  q%.7f  b%.7f\n', R_measure, Q_angle, Q_bias);
+fprintf('Commandes serie pour robot.ino : n%.7f  q%.7f  b%.7f\n', R_measure, Q_angle, Q_bias);
 
 %% Simulation hors ligne
 [psi_kf, K0, K1, bias_kf] = kalman_sim(psi_acc, psi_gyro, Ts, Q_angle, Q_bias, R_measure);

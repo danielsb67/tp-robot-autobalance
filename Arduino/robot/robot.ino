@@ -24,8 +24,8 @@ uint8_t dzG = DEADBAND, dzD = DEADBAND;  // zone morte par moteur (x = gauche EN
 float gainDroite = 1.0f;     // compensation : moteur droit plus lent que le gauche (mesure 3.1)
 float Ka = 0.0f;             // 'm' : vitesse d autocorrection de la consigne (0 = coupee)
 float uMoy = 0.0f;           // moyenne lente de la commande (tau = 1 s)
-float consigneRef = 0.3f;    // consigne tapee avec 'c' : l autocorrection reste a +-5 deg autour
-float consigne = 0.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +0,3 deg le 15/12)
+float consigneRef = 3.3f;    // consigne tapee avec 'c' : l autocorrection reste a +-5 deg autour
+float consigne = 3.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +3,26 deg en moyenne sur 24 mesures le 16/12, apres desserrage des vis ; +0,3 le 15/12)
 
 // 4.2 : filtre de Kalman (tourne en parallele du complementaire, 'k' choisit celui qui pilote le PID)
 // Valeurs de depart a remplacer par celles de 4.1 : R = var(psi_acc), Q_angle = var(gyro)*Ts (voir kalman_analyse.m)

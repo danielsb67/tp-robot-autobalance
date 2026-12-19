@@ -1,33 +1,32 @@
-
 #include "imu.h"
 #include "timer.h"
 
-// default I2C address is 0x68
-volatile int16_t ax_raw =0, ay_raw =0, az_raw=0;
-volatile int16_t gx_raw =0, gy_raw =0, gz_raw=0;
-float ax, ay, az, gx, gy, gz;   // scales values after reading
+volatile int16_t ax_raw = 0, ay_raw = 0, az_raw = 0;
+volatile int16_t gx_raw = 0, gy_raw = 0, gz_raw = 0;
+float ax, ay, az, gx, gy, gz;
 volatile float prev_psi = 0, psi = 0;
 float psi_acc = 0, psi_gyro = 0;
 float psi_rate = 0;
 float alphaCF = alpha_cf;
 static float gyroBias = 0;          // biais du gyro sur l'axe de tangage [deg/s]
-static bool psiInit = false;        // 1er appel : psi initialise sur l'accelero
+static bool psiInit = false;        // au premier appel, psi part de l'angle accéléro
 
 MPU6050 imu;
 
 bool initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyroOffset, int YGyroOffset, int ZGyroOffset){
   Wire.begin();
   Wire.setClock(400000);
-  Wire.setWireTimeout(3000, true);  // evite de bloquer le programme si le bus I2C est coince
+  Wire.setWireTimeout(3000, true);  // évite de bloquer le programme si le bus I2C est coincé
   Serial.println("Initialisation du MPU6050...");
-  Wire.beginTransmission(0x68);     // le capteur repond-il a son adresse ?
+
+  // On vérifie d'abord que le capteur répond à son adresse
+  Wire.beginTransmission(0x68);
   if (Wire.endTransmission() != 0) {
     Serial.println("ERREUR : aucun capteur a l'adresse 0x68");
     return false;
   }
-  // Initialize device with : 
-  // -> Full scale range of the accelerometer according to = +/- 2.0g / 16384.0
-  // -> Full scale range of the gyrometer according to = +/- 250 °/sec / 16384.0
+
+  // Échelles : +/- 2 g (16384 par g) et +/- 250 deg/s (131 par deg/s)
   imu.initialize();
   imu.setXAccelOffset(XAccelOffset);
   imu.setYAccelOffset(YAccelOffset);
@@ -42,7 +41,7 @@ bool initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyro
 
 void readMPU6050(){
   int16_t ax_tmp, ay_tmp, az_tmp, gx_tmp, gy_tmp, gz_tmp;
-  imu.getMotion6(&ax_tmp, &ay_tmp, &az_tmp,&gx_tmp, &gy_tmp, &gz_tmp);
+  imu.getMotion6(&ax_tmp, &ay_tmp, &az_tmp, &gx_tmp, &gy_tmp, &gz_tmp);
   ax_raw = ax_tmp;
   ay_raw = ay_tmp;
   az_raw = az_tmp;
@@ -53,23 +52,22 @@ void readMPU6050(){
 
 void scaleMPU6050()
 {
-  ax=(float)((float)ax_raw)/16384;
-  ay=(float)((float)ay_raw)/16384;
-  az=(float)((float)az_raw)/16384;
-  gx=(float)((float)gx_raw)/131;
-  gy=(float)((float)gy_raw)/131;
-  gz=(float)((float)gz_raw)/131;
-}  
+  ax = (float)ax_raw / 16384;
+  ay = (float)ay_raw / 16384;
+  az = (float)az_raw / 16384;
+  gx = (float)gx_raw / 131;
+  gy = (float)gy_raw / 131;
+  gz = (float)gz_raw / 131;
+}
 
 void lpf(float* ax_addr, float* ay_addr, float* az_addr){
-  // static : la valeur filtree doit etre memorisee d'un appel a l'autre
-  static float ax_lpf = 0.0f, ay_lpf = 0.0f, az_lpf = 1.0f;
-  ax_lpf=(1-alpha_lpf)*(*ax_addr) + (alpha_lpf*(ax_lpf));
-  ay_lpf=(1-alpha_lpf)*(*ay_addr) + (alpha_lpf*(ay_lpf));
-  az_lpf=(1-alpha_lpf)*(*az_addr) + (alpha_lpf*(az_lpf));
-  (*ax_addr)=ax_lpf;
-  (*ay_addr)=ay_lpf;
-  (*az_addr)=az_lpf;
+  static float ax_lpf = 0.0f, ay_lpf = 0.0f, az_lpf = 1.0f;   // static : gardé d'un appel à l'autre
+  ax_lpf = (1-alpha_lpf)*(*ax_addr) + alpha_lpf*ax_lpf;
+  ay_lpf = (1-alpha_lpf)*(*ay_addr) + alpha_lpf*ay_lpf;
+  az_lpf = (1-alpha_lpf)*(*az_addr) + alpha_lpf*az_lpf;
+  *ax_addr = ax_lpf;
+  *ay_addr = ay_lpf;
+  *az_addr = az_lpf;
 }
 
 void hpf(float* gx, float* gy)
@@ -79,8 +77,8 @@ void hpf(float* gx, float* gy)
   gy_hpf = (1-alpha_hpf)*gy_hpf + (1-alpha_hpf)*((*gy) - gy_prev);
   gx_prev = *gx;
   gy_prev = *gy;
-  (*gx)=gx_hpf;
-  (*gy)=gy_hpf;
+  *gx = gx_hpf;
+  *gy = gy_hpf;
 }
 
 void calibGyroBias(uint16_t n)
@@ -96,18 +94,24 @@ void calibGyroBias(uint16_t n)
   Serial.print("Biais gyro = "); Serial.print(gyroBias, 3); Serial.println(" deg/s");
 }
 
-// Filtre complementaire : psi = alphaCF*(psi + w*Ts) + (1 - alphaCF)*psi_acc
-// - le gyro (integre) est fiable a court terme mais derive (biais)
-// - l'accelero est juste en moyenne mais bruite (vibrations, acceleration du robot)
+float readAccAngle()
+{
+  readMPU6050();
+  scaleMPU6050();
+  return atan2(ACC_AXE, ACC_VERT) * rad_to_deg;
+}
+
+// Filtre complémentaire : psi = alpha*(psi + w*Ts) + (1 - alpha)*psi_acc
+// Le gyro est précis à court terme mais dérive, l'accéléro est juste en moyenne mais bruité.
 float getAngle()
 {
   readMPU6050();
   scaleMPU6050();
-  float w = GYRO_SIGNE * GYRO_AXE - gyroBias;           // vitesse de tangage [deg/s]
+  float w = GYRO_SIGNE * GYRO_AXE - gyroBias;
   psi_rate = w;
-  psi_acc = atan2(ACC_AXE, ACC_VERT) * rad_to_deg;            // angle par la gravite [deg]
+  psi_acc = atan2(ACC_AXE, ACC_VERT) * rad_to_deg;
   if (!psiInit) { psi = psi_acc; psi_gyro = psi_acc; psiInit = true; }
-  psi_gyro += w * Ts;                                   // gyro seul (pour comparaison)
+  psi_gyro += w * Ts;               // gyro seul, pour comparer en 3.2
   prev_psi = psi;
   psi = alphaCF * (psi + w * Ts) + (1.0f - alphaCF) * psi_acc;
   return psi;

@@ -1,45 +1,60 @@
 #ifndef IMU_H
 #define IMU_H
 
-#include "Arduino.h"  // uint16_t is declared in the Arduino.h file
+#include "Arduino.h"
 #include <MPU6050.h>
 #include <I2Cdev.h>
 
 #define rad_to_deg 57.3
 #define deg_to_rad 0.0175
-#define alpha_lpf 0.05  
+#define alpha_lpf 0.05
 #define alpha_hpf 0.05
-#define alpha_cf 0.98   // valeur par defaut du filtre complementaire (0.5 a l'origine : trop de bruit accelero)
+#define alpha_cf 0.98   // alpha du filtre complémentaire au démarrage (0.5 à l'origine : trop de bruit)
 
-// --- Choix des axes selon le montage de l'IMU sur le robot (a verifier au test 3.2) ---
-// Module debout sur D16-D21 : robot droit, l axe X du capteur est vertical (ax = +1 g)
-// Angle accelero : psi_acc = atan2(ACC_AXE, ACC_VERT) ; vitesse gyro : GYRO_SIGNE * GYRO_AXE
-// Tangage autour de Y : penche vers l avant -> az augmente -> psi > 0 (convention du schema du sujet)
+// Offsets du MPU6050, trouvés avec calibration.ino (module monté debout, axe X vertical)
+#define OFF_AX 2100     // valeur ajustée à la main : 2421 donnait ax = 1,17 g
+#define OFF_AY -1668
+#define OFF_AZ 1693     // 3741 - 2048 : on retire le +1 g que calibration.ino impose sur Z
+#define OFF_GX 38
+#define OFF_GY -68
+#define OFF_GZ 58
+
+// Choix des axes selon le montage de l'IMU : robot droit, ax = +1 g.
+// Quand le robot penche vers l'avant, az augmente et psi devient positif.
 #define ACC_VERT   ax
 #define ACC_AXE    az
 #define GYRO_AXE   gy
-#define GYRO_SIGNE (1)    // verifie au test 3.2 : avec -1, gyro variait a l oppose de acc
+#define GYRO_SIGNE (1)  // vérifié en 3.2 : avec -1 le gyro tournait à l'opposé de l'accéléro
 
 extern volatile int16_t ax_raw, ay_raw, az_raw;
 extern volatile int16_t gx_raw, gy_raw, gz_raw;
-extern float ax, ay, az, gx, gy, gz;   // scales values after reading
+extern float ax, ay, az, gx, gy, gz;   // mesures en g et en deg/s
 extern volatile float prev_psi, psi;
-extern float psi_acc, psi_gyro;
-extern float psi_rate;                 // vitesse de tangage [deg/s] (gyro, biais retire) -> action D        // angles accelero seul / gyro seul (validation 3.2)
-extern float alphaCF;                  // coefficient du filtre complementaire (reglable)
+extern float psi_acc, psi_gyro;        // angle par l'accéléro seul et par le gyro seul [deg]
+extern float psi_rate;                 // vitesse de tangage sans le biais [deg/s]
+extern float alphaCF;                  // alpha du filtre complémentaire (réglable avec 'a')
 
+// Démarre l'I2C et le MPU6050 avec ses offsets. Renvoie false si le capteur ne répond pas.
 bool initMPU6050(int XAccelOffset, int YAccelOffset, int ZAccelOffset, int XGyroOffset, int YGyroOffset, int ZGyroOffset);
 
+// Lit les 6 axes bruts du capteur.
 void readMPU6050();
 
+// Convertit les valeurs brutes en g et en deg/s.
 void scaleMPU6050();
 
+// Filtres passe-bas (accéléro) et passe-haut (gyro) du sujet, non utilisés ici.
 void lpf(float* ax_addr, float* ay_addr, float* az_addr);
-
 void hpf(float* gx, float* gy);
 
-void calibGyroBias(uint16_t n);   // moyenne de la vitesse gyro au repos (robot immobile)
+// Mesure le biais du gyro sur n lectures. Le robot doit rester immobile.
+void calibGyroBias(uint16_t n);
 
-float getAngle();                  // angle d'inclinaison psi en degres (filtre complementaire)
+// Lit le capteur et renvoie l'angle donné par l'accéléromètre seul [deg].
+float readAccAngle();
+
+// Lit le capteur et renvoie l'angle psi par filtre complémentaire [deg].
+// Met aussi à jour psi_acc, psi_gyro et psi_rate.
+float getAngle();
 
 #endif

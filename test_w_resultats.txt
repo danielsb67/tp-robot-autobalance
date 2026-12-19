@@ -1,0 +1,7 @@
+Boot... ne bouge pas le robot
+Redresse le robot (LED clignote puis fixe), puis LACHE-le
+  Kv=0 : attente armement (redresse le robot)...
+Kv=  0 : tenu 10.1 s  chute=non  x final=  1.67 tr  |v| moy=0.23 tr/s  v max=0.92  consigne 2.08..3.54
+Kv=  1 : tenu 10.1 s  chute=non  x final=  1.83 tr  |v| moy=0.18 tr/s  v max=2.61  consigne 3.71..6.41
+  Kv=-1 : attente armement (redresse le robot)...
+Kv= -1 : tenu  1.9 s  chute=OUI  x final=  2.99 tr  |v| moy=1.64 tr/s  v max=3.87  consigne 0.80..4.26

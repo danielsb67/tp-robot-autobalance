@@ -1,13 +1,8 @@
 %**************************************************************************
-% Partie 4 : analyse du bruit IMU (4.1) et simulation hors ligne
-%            filtre de Kalman vs filtre complementaire (4.2, Q11-Q12)
-% Entree : data.csv ecrit par tools/capture_serial.py (IMU_noise.ino)
-%          valeurs separees par des espaces, alternance psi_acc psi_gyro
-%          psi_acc [deg], psi_gyro = vitesse gyro [deg/s] (biais NON retire)
-%          Si data.csv est absent : donnees SIMULEES (bruit du datasheet),
-%          signalees dans les titres et dans le nom des PNG (suffixe _simule).
-% Sortie : figures PNG dans figures_partie4/ (fenetres fermees apres sauvegarde)
-% Aucune toolbox necessaire.
+% Partie 4 : lit data.csv (enregistre avec IMU_noise.ino), calcule le bruit de
+% l'accelero et du gyro (4.1), en deduit Q et R, puis compare hors ligne le
+% Kalman et le complementaire (Q11, Q12). Les figures vont dans figures_partie4/.
+% Sans data.csv, le script tourne sur des donnees simulees (suffixe _simule).
 %**************************************************************************
 clear; clc; close all;
 set(groot, 'defaultFigurePosition', [100 100 1000 700]);   % taille des PNG exportes

@@ -1,4 +1,3 @@
-// pid.cpp
 #include "pid.h"
 #include "timer.h"
 
@@ -10,24 +9,22 @@ void PID::setGains(float p, float i, float d) { kp = p; ki = i; kd = d; }
 
 void PID::reset() { integral = 0.0f; first = true; }
 
-// u = kp*e + ki*somme(e*Ts) + kd*de/dt, avec e = consigne - mesure
 float PID::compute(float setpoint, float measurement)
 {
-
-    // Derivee sur la mesure (et non sur l'erreur) : pas de pic si la consigne change
+    // Dérivée sur la mesure et non sur l'erreur : pas de pic quand la consigne change
     float rate = first ? 0.0f : (measurement - prev_measurement) / Ts;
     prev_measurement = measurement;
     first = false;
     return compute(setpoint, measurement, rate);
 }
 
-// rate = d(mesure)/dt, ici la vitesse de tangage lue par le gyro
+// u = kp*e + ki*somme(e*Ts) + kd*de/dt, avec e = consigne - mesure
 float PID::compute(float setpoint, float measurement, float rate)
 {
     float error = setpoint - measurement;
-    float deriv = -rate;                     // de/dt = -dmesure/dt (consigne constante)
+    float deriv = -rate;                     // de/dt = -d(mesure)/dt quand la consigne est fixe
 
-    // Integrale (methode des rectangles) avec anti-windup : on bloque si la sortie sature
+    // Anti-windup : si la sortie sature, on n'accumule pas l'intégrale
     float u_sans_i = kp * error + kd * deriv;
     float integral_new = integral + error * Ts;
     float u = u_sans_i + ki * integral_new;

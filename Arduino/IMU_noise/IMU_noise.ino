@@ -1,20 +1,15 @@
-// Partie 4.1 : caracterisation du bruit de l'IMU (robot IMMOBILE, moteurs non alimentes)
-//
-// - acquisition de NB_POINTS mesures a Ts = 10 ms (30000 points = 5 min)
-// - LED broche 13 : clignote pendant l'acquisition, reste allumee a la fin
-// - sortie serie 115200 bauds, une ligne par echantillon : "psi_acc psi_gyro"
-//     psi_acc  = angle accelero = atan2(ACC_AXE, ACC_VERT) [deg]
-//     psi_gyro = vitesse de tangage du gyro (GYRO_SIGNE * GYRO_AXE) [deg/s], SANS retrait du biais
-//                -> sa moyenne sur l'enregistrement = biais de derive, son ecart-type = bruit du gyro
-// - les lignes d'information commencent par '#' (ignorees par tools/capture_serial.py)
-// - format compatible read_file.m / kalman_analyse.m (valeurs separees par des espaces, alternance acc gyro)
-//
-// Demarrage : envoyer un caractere (le script de capture envoie 's'), ou taper s dans le moniteur serie.
+// Partie 4.1 : enregistre le bruit de l'IMU, robot posé immobile et moteurs non alimentés.
+// Envoie 30000 lignes "psi_acc psi_gyro" (5 min à 10 ms) sur la liaison série à 115200 bauds,
+// à récupérer dans data.csv avec tools/capture_serial.py puis à analyser avec kalman_analyse.m.
+//   psi_acc  : angle de l'accéléro [deg]
+//   psi_gyro : vitesse du gyro [deg/s], biais non retiré : sa moyenne donne le biais de dérive
+// L'acquisition démarre quand on envoie un caractère (s). La LED 13 clignote pendant
+// l'acquisition et reste allumée à la fin. Les lignes d'information commencent par '#'.
 #include "I2Cdev.h"
 #include "MPU6050.h"
 #include "Wire.h"
 
-// ---- Memes reglages que Arduino/robot (module joy-it monte debout, axe X vertical) ----
+// Mêmes offsets et mêmes axes que Arduino/robot/imu.h (module monté debout, axe X vertical)
 #define OFF_AX 2100
 #define OFF_AY -1668
 #define OFF_AZ 1693
@@ -29,7 +24,7 @@
 
 #define rad_to_deg 57.2958f
 
-// ---- Acquisition ----
+// Acquisition
 #define TS_US       10000UL   // periode d'echantillonnage : 10 ms (comme TIMER1 du robot)
 #define NB_POINTS   30000UL   // 30000 x 10 ms = 5 min (minimum demande : 1000 points)
 #define NB_IGNORES  100       // 1 s de mise en route ignoree (filtres internes du capteur)

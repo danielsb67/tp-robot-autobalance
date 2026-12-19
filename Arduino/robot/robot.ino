@@ -1,3 +1,6 @@
+// Robot auto-balancé : toutes les 10 ms, on mesure l'angle (complémentaire ou Kalman),
+// le PID calcule la commande des moteurs et la cascade corrige la consigne avec la vitesse de la roue.
+// Tous les réglages se changent en direct depuis le moniteur série (115200 bauds).
 #include "timer.h"
 #include "driveMotors.h"
 #include "encoder.h"
@@ -5,58 +8,70 @@
 #include "pid.h"
 #include "kalman.h"
 
-// ---------------- Parametres ----------------
-// 3.2.1 : offsets donnes par calibration.ino (ordre : ax ay az gx gy gz) (module joy-it, calibration du 15/12, lectures : -1 4 16392 1 0 0)
-#define OFF_AX 2100   // 373 + ~1 g : calibration faite module debout (X vertical) ; 2421 donnait ax = 1,17 g -> ajuste a 2100
-#define OFF_AY -1668
-#define OFF_AZ 1693   // 3741 - 2048 : retrait du +1 g force par calibration.ino (1 g = 2048 unites d offset)
-#define OFF_GX 38
-#define OFF_GY -68
-#define OFF_GZ 58
+// ================= Réglages =================
 
-#define DEADBAND     34      // zone morte mesuree en 3.1.5 (PWM min de demarrage)
-#define ANGLE_CHUTE  40.0f   // au-dela : robot tombe -> moteurs coupes
-#define SENS_MOTEUR  (-1)    // inverser (1 / -1) si les roues accelerent la chute au lieu de la rattraper
+#define ANGLE_CHUTE    40.0f   // au-delà, le robot est tombé : on coupe les moteurs
+#define ANGLE_ARMEMENT 6.0f    // fenêtre autour de la consigne pour l'armement automatique
 
-// 3.3 : gains de depart (kp seul, puis kd, puis ki)
-PID pid(15.0f, 0.0f, 0.0f, -255.0f, 255.0f);
-uint8_t dzG = DEADBAND, dzD = DEADBAND;  // zone morte par moteur (x = gauche EN1, y = droit EN2)
-float gainDroite = 1.0f;     // compensation : moteur droit plus lent que le gauche (mesure 3.1)
-float Ka = 0.0f;             // 'm' : vitesse d autocorrection de la consigne (0 = coupee)
-float uMoy = 0.0f;           // moyenne lente de la commande (tau = 1 s)
-float consigneRef = 3.3f;    // consigne tapee avec 'c' : l autocorrection reste a +-5 deg autour
-float consigne = 3.3f;       // angle d equilibre mesure robot tenu en equilibre (psi = +3,26 deg en moyenne sur 24 mesures le 16/12, apres desserrage des vis ; +0,3 le 15/12)
+// PID d'angle (kp, ki, kd), trouvé avec tools/autotune.py
+PID pid(24.0f, 2.0f, 0.5f, -255.0f, 255.0f);
+uint8_t dzG = DEADBAND, dzD = DEADBAND;   // zone morte du moteur gauche et du moteur droit
+float gainDroite = 1.0f;                  // gain du moteur droit, plus lent que le gauche
 
-// 4.2 : filtre de Kalman (tourne en parallele du complementaire, 'k' choisit celui qui pilote le PID)
-// Valeurs de depart a remplacer par celles de 4.1 : R = var(psi_acc), Q_angle = var(gyro)*Ts (voir kalman_analyse.m)
-#define KF_Q_ANGLE   0.001f  // [deg^2/s]
-#define KF_Q_BIAS    0.003f  // [(deg/s)^2/s]
-#define KF_R_MEASURE 0.03f   // [deg^2]
+// Consigne d'angle : l'angle d'équilibre mesuré vaut 3,3 deg, 3,8 tient mieux aux essais
+float consigneRef = 3.8f;
+float consigne = 3.8f;     // consigne appliquée = consigneRef + correction
+
+// Autocorrection lente de la consigne, inactive quand la cascade tourne
+float Ka = 0.01f;
+float uMoy = 0.0f;         // moyenne de la commande sur environ 1 s
+
+// Kalman : Q_angle et R viennent des mesures de bruit de la partie 4.1
+#define KF_Q_ANGLE   0.000127f   // Ts x sigma_gyro^2, avec sigma_gyro = 0,112 deg/s
+#define KF_Q_BIAS    0.003f      // réglé à la main
+#define KF_R_MEASURE 0.0874f     // sigma_acc^2, avec sigma_acc = 0,296 deg
 Kalman kf(KF_Q_ANGLE, KF_Q_BIAS, KF_R_MEASURE);
-bool useKalman = false;      // false = complementaire (parties 2-3), true = Kalman
+bool useKalman = true;     // true : Kalman, false : complémentaire
 
-// ---------------- Etat ----------------
+// Cascade : la position et la vitesse de la roue décalent la consigne d'angle
+#define DT_EXT    0.05f    // la boucle externe tourne toutes les 50 ms (5 x Ts)
+#define DECAL_MAX 3.0f     // décalage max de la consigne [deg]
+float Kx = 0.0f;           // gain position [deg/tour]
+float Kv = 1.0f;           // gain vitesse [deg/(tour/s)], trouvé avec tools/test_w.py
+uint8_t cptExt = 0;
+
+// ================= État =================
+
 volatile bool isrSampleTime_imu = false;
 volatile bool isrSampleTime_mot = false;
 bool imuOk = false;
-bool moteursOn = false;      // demarrage moteurs coupes (securite)
-uint8_t nbAff = 0;
-uint8_t periodeAff = 50;     // affichage toutes les 50 x 10 ms = 2 lignes/s ('l' : 5 x 10 ms = 20 lignes/s)
-bool modeBrut = false;       // 'v' : affiche les 6 axes (choix des axes selon le montage de l'IMU)
-bool modeFiltres = false;    // 'f' : affiche acc / complementaire / Kalman / K0 / 1-alpha (partie 4)
+bool moteursOn = false;
+bool autoArm = true;
+uint8_t cptArmement = 0;
 
+uint8_t nbAff = 0;
+uint8_t periodeAff = 50;   // une ligne toutes les 50 x 10 ms, 'l' passe à 5 x 10 ms
+bool modeBrut = false;
+bool modeFiltres = false;
+
+// ================= Fonctions =================
+
+// Affiche la liste des commandes série.
 void aide() {
     Serial.println(F("Commandes : g = marche/arret moteurs | p15 = kp | d0.5 = kd | i1 = ki"));
     Serial.println(F("            c2 = consigne (deg) | a0.98 = alpha_cf | r1.1 = gain moteur droit | x34 / y34 = zone morte gauche / droite | m0.01 = autocorrection consigne (m0 = off) | v = axes bruts | l = affichage lent/rapide | ? = etat"));
+    Serial.println(F("Cascade   : w1 = Kv (deg par tour/s) | z0.5 = Kx (deg par tour) | w0 puis z0 = boucle externe coupee (si ca diverge plus vite, inverser le signe)"));
     Serial.println(F("Kalman    : k = filtre complementaire/Kalman | q0.001 = Q_angle | b0.003 = Q_bias | n0.03 = R_measure | f = affichage comparaison filtres"));
 }
 
+// Affiche tous les réglages en cours.
 void etat() {
     Serial.print(F("kp=")); Serial.print(pid.getKp());
     Serial.print(F(" ki=")); Serial.print(pid.getKi());
     Serial.print(F(" kd=")); Serial.print(pid.getKd());
     Serial.print(F(" consigne=")); Serial.print(consigne);
     Serial.print(F(" Ka=")); Serial.print(Ka, 3);
+    Serial.print(F(" Kv=")); Serial.print(Kv, 2); Serial.print(F(" Kx=")); Serial.print(Kx, 2);
     Serial.print(F(" alpha_cf=")); Serial.print(alphaCF, 3);
     Serial.print(F(" gainDroite=")); Serial.print(gainDroite, 2);
     Serial.print(F(" dzG=")); Serial.print(dzG); Serial.print(F(" dzD=")); Serial.print(dzD);
@@ -71,137 +86,199 @@ void etat() {
     Serial.print(F(" biais_kf=")); Serial.print(kf.getBias(), 3); Serial.println(F(" deg/s"));
 }
 
+// Remet la cascade à zéro : la position actuelle de la roue devient l'origine.
+// Appelée à l'armement, à la chute et quand on change Kx ou Kv.
+void resetBoucleExterne() {
+    wheelLeftReset();
+    cptExt = 4;            // la consigne sera recalculée dès le pas suivant
+    if (Kx != 0.0f || Kv != 0.0f) consigne = consigneRef;
+}
+
+// Lit une commande sur le moniteur série et applique le réglage :
+//   g         marche / arrêt des moteurs (coupe aussi l'armement automatique)
+//   k         bascule entre le complémentaire et Kalman
+//   p, i, d   gains du PID              c        consigne d'angle [deg]
+//   a         alpha du complémentaire   r        gain du moteur droit
+//   x, y      zone morte gauche, droite m        autocorrection de la consigne
+//   w, z      gains Kv et Kx de la cascade
+//   q, b, n   Q_angle, Q_bias et R_measure du Kalman
+//   f, v, l   affichage des filtres, des axes bruts, lent / rapide
+//   ?         affiche l'état
+// La valeur s'écrit collée à la lettre, par exemple p24 ou n0.08.
+void lireCommande() {
+    if (!Serial.available()) return;
+    char c = Serial.read();
+
+    if (c == 'g') {
+        if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
+        else { moteursOn = !moteursOn; autoArm = moteursOn; pid.reset(); }
+    }
+    else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y'
+             || c == 'm' || c == 'q' || c == 'b' || c == 'n' || c == 'w' || c == 'z') {
+        String txt = Serial.readStringUntil('\n'); txt.trim();
+        if (txt.length() == 0) { Serial.println(F("Valeur manquante (ex : d0.5)")); etat(); return; }
+        float v = txt.toFloat();
+
+        // Réglages du Kalman : seul le filtre change, donc pas de reset du PID
+        if (c == 'q' || c == 'b' || c == 'n') {
+            v = max(v, 1e-7f);           // une covariance doit rester positive
+            if (c == 'q')      kf.setQangle(v);
+            else if (c == 'b') kf.setQbias(v);
+            else               kf.setRmeasure(v);
+            etat();
+            return;
+        }
+
+        if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
+        else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
+        else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
+        else if (c == 'c') { consigne = v; consigneRef = v; }
+        else if (c == 'm') Ka = constrain(v, -0.2f, 0.2f);
+        else if (c == 'r') gainDroite = constrain(v, 0.5f, 2.0f);
+        else if (c == 'x') dzG = constrain(v, 0, 80);
+        else if (c == 'y') dzD = constrain(v, 0, 80);
+        else if (c == 'w') { Kv = constrain(v, -20.0f, 20.0f); resetBoucleExterne(); }
+        else if (c == 'z') { Kx = constrain(v, -20.0f, 20.0f); resetBoucleExterne(); }
+        else               alphaCF = constrain(v, 0.0f, 1.0f);
+        pid.reset();
+    }
+    else if (c == 'k') { useKalman = !useKalman; pid.reset(); }
+    else if (c == 'f') modeFiltres = !modeFiltres;
+    else if (c == 'v') modeBrut = !modeBrut;
+    else if (c == 'l') periodeAff = (periodeAff == 50) ? 5 : 50;
+    else if (c != '?') return;           // autre caractère (fin de ligne...) : ignoré
+    etat();
+}
+
+// Armement automatique : si on tient le robot droit pendant 0,5 s, les moteurs démarrent.
+// La LED 13 clignote pendant l'attente et reste allumée quand les moteurs tournent.
+void armementAuto(float angle) {
+    if (!moteursOn && autoArm) {
+        if (fabs(angle - consigne) < ANGLE_ARMEMENT) {
+            if (++cptArmement >= 50) { moteursOn = true; pid.reset(); cptArmement = 0; resetBoucleExterne(); }
+        } else cptArmement = 0;
+    }
+    digitalWrite(LED_BUILTIN, moteursOn ? HIGH : ((cptArmement / 5) & 1));
+}
+
+// Calcule la commande du PID, corrige la consigne (cascade ou autocorrection) et pilote les moteurs.
+// Si le robot est tombé, coupe les moteurs. Renvoie la commande u.
+float equilibre(float angle, float vitesse) {
+    float u = 0.0f;
+    if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
+        u = pid.compute(consigne, angle, vitesse);
+        uMoy += (SENS_MOTEUR * u - uMoy) * (Ts / 1.0f);
+
+        if (Kx != 0.0f || Kv != 0.0f) {
+            // Cascade : le robot roule vers l'avant, on décale la consigne pour le freiner
+            if (cptExt == 0)
+                consigne = consigneRef + constrain(Kx * wheelLeftPos + Kv * wheelLeftSpeed, -DECAL_MAX, DECAL_MAX);
+        }
+        else if (Ka != 0.0f)
+            // Autocorrection : s'il roule en moyenne vers l'avant, la consigne est trop en avant
+            consigne = constrain(consigne - Ka * uMoy * Ts, consigneRef - 5.0f, consigneRef + 5.0f);
+
+        motorsCommand(u, dzG, dzD, gainDroite);
+    } else {
+        if (moteursOn) {
+            moteursOn = false;
+            resetBoucleExterne();
+            Serial.println(F("Chute detectee : moteurs coupes (redresser le robot pour relancer)"));
+        }
+        pid.reset();
+        uMoy = 0.0f;
+        driveMotors(0, 0);
+    }
+    return u;
+}
+
+// Envoie une ligne de mesures 2 fois par seconde (20 avec 'l'), lisible dans le Serial Plotter.
+// Trois formats : axes bruts ('v'), comparaison des filtres ('f'), ou suivi de l'équilibre par défaut.
+void afficher(float angle_cf, float angle_kf, float angle, float u) {
+    if (++nbAff < periodeAff) return;
+    nbAff = 0;
+
+    if (modeBrut) {
+        Serial.print(F("ax:")); Serial.print(ax, 2); Serial.print(F(",ay:")); Serial.print(ay, 2);
+        Serial.print(F(",az:")); Serial.print(az, 2); Serial.print(F(",gx:")); Serial.print(gx, 1);
+        Serial.print(F(",gy:")); Serial.print(gy, 1); Serial.print(F(",gz:")); Serial.println(gz, 1);
+        return;
+    }
+    if (modeFiltres) {
+        Serial.print(F("acc:"));       Serial.print(psi_acc, 2);
+        Serial.print(F(",cf:"));       Serial.print(angle_cf, 2);
+        Serial.print(F(",kf:"));       Serial.print(angle_kf, 2);
+        Serial.print(F(",K0x100:"));   Serial.print(100.0f * kf.getK0(), 3);
+        Serial.print(F(",1-a_x100:")); Serial.print(100.0f * (1.0f - alphaCF), 3);
+        Serial.print(F(",biais_kf:")); Serial.println(kf.getBias(), 3);
+        return;
+    }
+    Serial.print(F("acc:"));   Serial.print(psi_acc, 2);
+    Serial.print(F(",gyro:")); Serial.print(psi_gyro, 2);
+    Serial.print(F(",psi:"));  Serial.print(angle, 2);
+    Serial.print(F(",u:"));    Serial.print(u / 10.0f, 1);   // u/10 pour rester à l'échelle des angles
+    Serial.print(F(",cons:")); Serial.print(consigne, 2);
+    Serial.print(F(",x:"));    Serial.print(wheelLeftPos, 2);
+    Serial.print(F(",v:"));    Serial.println(wheelLeftSpeed, 2);
+}
+
+// ================= Programme =================
+
+// Démarrage : moteurs arrêtés, codeurs, IMU et biais du gyro, puis lancement de TIMER1.
+// Le robot doit rester immobile environ 1 s pendant la mesure du biais.
 void setup()
 {
     Serial.begin(115200);
-    Serial.setTimeout(50);  // lecture d une valeur : 50 ms max (au lieu de 1 s qui bloquait la boucle)
+    Serial.setTimeout(50);       // une valeur se lit en 50 ms max, sans bloquer la boucle
 
-    pinMode(EN1, OUTPUT); pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
-    pinMode(EN2, OUTPUT); pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
-    driveMotors(0, 0);
+    motorsInit();
+    pinMode(LED_BUILTIN, OUTPUT);
     encoderInit();
 
-    // 3.2 : IMU + biais gyro (robot immobile pendant ~1 s)
     imuOk = initMPU6050(OFF_AX, OFF_AY, OFF_AZ, OFF_GX, OFF_GY, OFF_GZ);
     if (imuOk) {
         Serial.println(F("Ne bouge pas le robot : mesure du biais gyro..."));
         calibGyroBias(500);
-        // 4.2 : Kalman initialise sur l'angle accelero (sinon transitoire depuis 0 avec P = 0)
-        readMPU6050();
-        scaleMPU6050();
-        kf.setAngle(atan2(ACC_AXE, ACC_VERT) * rad_to_deg);
+        kf.setAngle(readAccAngle());   // le Kalman part de l'angle réel et non de 0
     }
 
     aide();
     etat();
-    timer1Start();          // Ts = 10 ms : lecture IMU + PID + moteurs
+    timer1Start();
     sei();
 }
 
+// Lit les commandes série, puis toutes les 10 ms : angle, armement, roue, PID et affichage.
+// Les deux filtres tournent en permanence pour pouvoir basculer avec 'k' sans saut d'angle.
 void loop()
 {
-    // --- Reglage en direct depuis le moniteur serie ---
-    if (Serial.available()) {
-        char c = Serial.read();
-        if (c == 'g') {
-            if (!imuOk) Serial.println(F("IMU absente : moteurs bloques"));
-            else { moteursOn = !moteursOn; pid.reset(); }
-        }
-        else if (c == 'p' || c == 'i' || c == 'd' || c == 'c' || c == 'a' || c == 'r' || c == 'x' || c == 'y'
-                 || c == 'm' || c == 'q' || c == 'b' || c == 'n') {
-            String txt = Serial.readStringUntil('\n'); txt.trim();
-            if (txt.length() == 0) { Serial.println(F("Valeur manquante (ex : d0.5)")); etat(); return; }
-            float v = txt.toFloat();
-            if (c == 'q' || c == 'b' || c == 'n') {          // 4.2 : reglage Q / R en direct (n = bruit de mesure R)
-                v = max(v, 1e-7f);                           // covariance strictement positive
-                if (c == 'q')      kf.setQangle(v);
-                else if (c == 'b') kf.setQbias(v);
-                else               kf.setRmeasure(v);
-                etat();
-                return;                                      // pas de reset du PID : le filtre seul change
-            }
-            if (c == 'p')      pid.setGains(v, pid.getKi(), pid.getKd());
-            else if (c == 'i') pid.setGains(pid.getKp(), v, pid.getKd());
-            else if (c == 'd') pid.setGains(pid.getKp(), pid.getKi(), v);
-            else if (c == 'c') { consigne = v; consigneRef = v; }
-            else if (c == 'm') Ka = constrain(v, -0.2f, 0.2f);  // negatif = sens inverse si la consigne diverge
-            else if (c == 'r') gainDroite = constrain(v, 0.5f, 2.0f);
-            else if (c == 'x') dzG = constrain(v, 0, 80);
-            else if (c == 'y') dzD = constrain(v, 0, 80);
-            else               alphaCF = constrain(v, 0.0f, 1.0f);
-            pid.reset();
-        }
-        else if (c == 'k') { useKalman = !useKalman; pid.reset(); }   // 4.2 : choix du filtre
-        else if (c == 'f') modeFiltres = !modeFiltres;
-        else if (c == 'v') modeBrut = !modeBrut;
-        else if (c == 'l') periodeAff = (periodeAff == 50) ? 5 : 50;
-        else if (c != '?') return;
-        etat();
-    }
+    lireCommande();
 
-    if (isrSampleTime_mot == true) {
+    if (isrSampleTime_mot) {
         isrSampleTime_mot = false;
         if (!imuOk) return;
 
-        // 3.2 : angle par filtre complementaire (met aussi a jour psi_acc et psi_rate)
         float angle_cf = getAngle();
-        // 4.2 : Kalman calcule a chaque pas (meme si non utilise) -> bascule 'k' sans saut
         float angle_kf = kf.update(psi_acc, psi_rate, Ts);
-        float angle = useKalman ? angle_kf : angle_cf;
-        float vitesse = useKalman ? kf.getRate() : psi_rate;   // Kalman : vitesse corrigee du biais estime
+        float angle   = useKalman ? angle_kf : angle_cf;
+        float vitesse = useKalman ? kf.getRate() : psi_rate;
 
-        // 3.3 : PID appele avant la commande des moteurs
-        float u = 0.0f;
-        if (moteursOn && fabs(angle - consigne) < ANGLE_CHUTE) {
-            u = pid.compute(consigne, angle, vitesse);    // action D = vitesse gyro (ou Kalman)
-            // Autocorrection de la consigne (boucle externe lente) :
-            // si le robot roule en moyenne vers l avant (SENS_MOTEUR*u > 0), la consigne est trop
-            // en avant du vrai point d equilibre (batterie deplacee...) -> on la recule, et inversement.
-            uMoy += (SENS_MOTEUR * u - uMoy) * (Ts / 1.0f);
-            if (Ka != 0.0f)
-                consigne = constrain(consigne - Ka * uMoy * Ts, consigneRef - 5.0f, consigneRef + 5.0f);
-            int16_t cmdG = (int16_t)(SENS_MOTEUR * deadZone(u, dzG, 1.0f));
-            int16_t cmdD = (int16_t)(SENS_MOTEUR * deadZone(u, dzD, 1.0f) * gainDroite);
-            driveMotors(cmdG, cmdD);
-        } else {
-            if (moteursOn) { moteursOn = false; Serial.println(F("Chute detectee : moteurs coupes (g pour relancer)")); }
-            pid.reset();
-            uMoy = 0.0f;
-            driveMotors(0, 0);
-        }
-
-        // Affichage 2 Hz (lecture) ou 20 Hz (Serial Plotter) : acc / gyro seul / filtre / commande
-        if (++nbAff >= periodeAff) {
-            nbAff = 0;
-            if (modeBrut) {
-                Serial.print(F("ax:")); Serial.print(ax, 2); Serial.print(F(",ay:")); Serial.print(ay, 2);
-                Serial.print(F(",az:")); Serial.print(az, 2); Serial.print(F(",gx:")); Serial.print(gx, 1);
-                Serial.print(F(",gy:")); Serial.print(gy, 1); Serial.print(F(",gz:")); Serial.println(gz, 1);
-                return;
-            }
-            if (modeFiltres) {      // 4.2 : comparaison complementaire / Kalman (Serial Plotter : 'l' pour 20 Hz)
-                Serial.print(F("acc:"));       Serial.print(psi_acc, 2);
-                Serial.print(F(",cf:"));       Serial.print(angle_cf, 2);
-                Serial.print(F(",kf:"));       Serial.print(angle_kf, 2);
-                Serial.print(F(",K0x100:"));   Serial.print(100.0f * kf.getK0(), 3);
-                Serial.print(F(",1-a_x100:")); Serial.print(100.0f * (1.0f - alphaCF), 3);
-                Serial.print(F(",biais_kf:")); Serial.println(kf.getBias(), 3);
-                return;
-            }
-            Serial.print(F("acc:"));   Serial.print(psi_acc, 2);
-            Serial.print(F(",gyro:")); Serial.print(psi_gyro, 2);
-            Serial.print(F(",psi:"));  Serial.print(angle, 2);
-            Serial.print(F(",u:"));    Serial.println(u / 10.0f, 1);   // u/10 pour l'echelle
-        }
+        armementAuto(angle);
+        if (++cptExt >= 5) { cptExt = 0; wheelLeftUpdate(DT_EXT); }   // roue lue toutes les 50 ms, même moteurs coupés
+        float u = equilibre(angle, vitesse);
+        afficher(angle_cf, angle_kf, angle, u);
     }
 }
 
+// TIMER1 déborde toutes les 10 ms : on recharge le compteur en premier et on lève un drapeau.
+// Le calcul se fait dans loop() pour que l'interruption reste courte.
 ISR(TIMER1_OVF_vect) {
-    TCNT1 = TCNT1_offset;       // rechargement en premier
-    isrSampleTime_mot = true;   // TIMER1 : IMU + PID + moteurs a Ts = 10 ms
+    TCNT1 = TCNT1_offset;
+    isrSampleTime_mot = true;
 }
 
+// TIMER5 n'est pas démarré dans ce programme.
 ISR(TIMER5_OVF_vect) {
     TCNT5 = TCNT5_offset;
-    isrSampleTime_imu = true;   // non utilise (TIMER5 arrete)
+    isrSampleTime_imu = true;
 }

@@ -1,0 +1,32 @@
+Boot... ne bouge pas le robot
+Redresse le robot maintenant (LED clignote puis fixe)
+=== Phase 1 : kp x kd (ki = 0.6) ===
+  attente armement (redresse le robot)...
+kp=   12 ki=  0.6 kd= 0.3  tenue= 5.0s chute=non  sd(psi-c)=1.06 deg  u moy=  -6.5  |u| moy=  11.0  |v| moy=0.09 tr/s
+kp=   12 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=1.16 deg  u moy=  -5.0  |u| moy=  12.5  |v| moy=0.08 tr/s
+kp=   12 ki=  0.6 kd= 0.8  tenue= 5.0s chute=non  sd(psi-c)=1.21 deg  u moy=   2.9  |u| moy=  18.5  |v| moy=0.09 tr/s
+kp=   12 ki=  0.6 kd= 1.0  tenue= 5.0s chute=non  sd(psi-c)=1.96 deg  u moy=  -7.8  |u| moy=  25.8  |v| moy=0.15 tr/s
+kp=   15 ki=  0.6 kd= 0.3  tenue= 5.0s chute=non  sd(psi-c)=1.81 deg  u moy=  -3.3  |u| moy=  20.6  |v| moy=0.25 tr/s
+kp=   15 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=1.94 deg  u moy= -10.2  |u| moy=  23.3  |v| moy=0.26 tr/s
+kp=   15 ki=  0.6 kd= 0.8  tenue= 5.0s chute=non  sd(psi-c)=1.52 deg  u moy=  -2.8  |u| moy=  19.1  |v| moy=0.16 tr/s
+kp=   15 ki=  0.6 kd= 1.0  tenue= 5.0s chute=non  sd(psi-c)=1.69 deg  u moy=  18.5  |u| moy=  37.0  |v| moy=0.16 tr/s
+kp=   18 ki=  0.6 kd= 0.3  tenue= 5.0s chute=non  sd(psi-c)=1.40 deg  u moy=  -8.2  |u| moy=  19.2  |v| moy=0.18 tr/s
+kp=   18 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=1.22 deg  u moy=  -0.0  |u| moy=  18.6  |v| moy=0.18 tr/s
+kp=   18 ki=  0.6 kd= 0.8  tenue= 5.0s chute=non  sd(psi-c)=1.08 deg  u moy=  -6.5  |u| moy=  19.7  |v| moy=0.08 tr/s
+kp=   18 ki=  0.6 kd= 1.0  tenue= 5.0s chute=non  sd(psi-c)=2.50 deg  u moy= -12.4  |u| moy=  45.3  |v| moy=0.18 tr/s
+kp=   21 ki=  0.6 kd= 0.3  tenue= 5.0s chute=non  sd(psi-c)=2.05 deg  u moy=  -3.6  |u| moy=  35.9  |v| moy=0.21 tr/s
+kp=   21 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=0.73 deg  u moy= -11.5  |u| moy=  16.3  |v| moy=0.05 tr/s
+kp=   21 ki=  0.6 kd= 0.8  tenue= 5.0s chute=non  sd(psi-c)=1.71 deg  u moy= -10.0  |u| moy=  34.1  |v| moy=0.24 tr/s
+kp=   21 ki=  0.6 kd= 1.0  tenue= 5.0s chute=non  sd(psi-c)=1.50 deg  u moy=  -9.7  |u| moy=  29.9  |v| moy=0.10 tr/s
+kp=   24 ki=  0.6 kd= 0.3  tenue= 5.0s chute=non  sd(psi-c)=0.90 deg  u moy= -16.1  |u| moy=  23.1  |v| moy=0.06 tr/s
+kp=   24 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=0.45 deg  u moy=  -9.8  |u| moy=  12.1  |v| moy=0.04 tr/s
+kp=   24 ki=  0.6 kd= 0.8  tenue= 5.0s chute=non  sd(psi-c)=0.52 deg  u moy=  -4.8  |u| moy=  11.5  |v| moy=0.02 tr/s
+kp=   24 ki=  0.6 kd= 1.0  tenue= 5.0s chute=non  sd(psi-c)=1.98 deg  u moy=  -6.8  |u| moy=  46.7  |v| moy=0.36 tr/s
+Meilleur kp/kd : kp=24 kd=0.5
+=== Phase 2 : ki ===
+kp=   24 ki=  0.6 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=0.95 deg  u moy=  -5.0  |u| moy=  20.9  |v| moy=0.09 tr/s
+kp=   24 ki=    2 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=0.80 deg  u moy=  -3.7  |u| moy=  17.4  |v| moy=0.08 tr/s
+kp=   24 ki=    5 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=0.96 deg  u moy=  -4.5  |u| moy=  20.5  |v| moy=0.10 tr/s
+kp=   24 ki=   10 kd= 0.5  tenue= 5.0s chute=non  sd(psi-c)=1.78 deg  u moy= -14.4  |u| moy=  33.7  |v| moy=0.22 tr/s
+RESULTAT : kp=24 ki=2 kd=0.5
+Moteurs coupes (ou robot tombe). Fin. Gains gagnants actifs jusqu au prochain reset.

@@ -1,10 +1,12 @@
+// Question 3.1.2 : vérifie que TIMER1 interrompt bien toutes les 10 ms.
+// Le moniteur série affiche l'écart en µs entre deux interruptions (attendu : 10000).
 #include "timer.h"
 
-// Drapeaux levés par les ISR, lus dans loop() -> volatile obligatoire
+// Drapeaux levés par les ISR et lus dans loop() : volatile obligatoire
 volatile bool isrSampleTime_imu = false;
 volatile bool isrSampleTime_mot = false;
 
-// Validation 3.1.2 : instant (en µs) de la précédente interruption TIMER1
+// Instant de la précédente interruption [µs]
 unsigned long t_prev = 0;
 
 void setup()

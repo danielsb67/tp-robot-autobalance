@@ -1,4 +1,5 @@
-// Scanner I2C : liste les adresses des composants presents sur SDA (D20) / SCL (D21)
+// Liste toutes les 2 s les adresses des composants branchés sur le bus I2C (SDA D20, SCL D21).
+// Sert à vérifier que le MPU6050 répond bien à 0x68.
 #include <Wire.h>
 
 void setup() {
